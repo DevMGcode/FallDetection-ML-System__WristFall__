@@ -1,10 +1,10 @@
 """Demo interactiva del Sistema de Detección de Caídas (WristFall).
 
-Permite explorar, sin instalar nada, cómo el Random Forest optimizado decide
-si una grabación del acelerómetro de muñeca corresponde a una caída.
+Recorrido guiado, pensado para personas sin experiencia en Machine Learning,
+que permite usar el Random Forest optimizado del proyecto sin instalar nada.
 
 La extracción de características y el preprocesamiento reproducen exactamente
-los scripts del repositorio:
+los scripts del repositorio (que no se modifican):
   - scripts/two_WEDAFALL_Extract_features.py  (ventana y 42 características)
   - scripts/three_preprocesamiento_combinado.py (StandardScaler sobre 45 columnas)
   - scripts/six_optimizacion_modelo_randomforest.py (modelo y partición train/test)
@@ -18,8 +18,8 @@ import joblib
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
+from plotly.subplots import make_subplots
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
@@ -37,17 +37,17 @@ EXCLUDE = ["FileName", "Fall_ADL", "Fall_ADL2", "Type_of_Movement",
            "Description_of_movement", "Gender", "label"]
 
 ACTIVIDADES = {
-    "forwardFall": "Caída hacia adelante",
-    "backwardFall": "Caída hacia atrás",
-    "lateralFall": "Caída lateral",
-    "Walking": "Caminar",
-    "Jogging": "Trotar",
-    "GoUpstairs": "Subir escaleras",
-    "Sitting": "Sentarse",
-    "Bending": "Agacharse",
-    "Hopping": "Saltar",
-    "Aplausing": "Aplaudir",
-    "OpeningDoor": "Abrir una puerta",
+    "forwardFall": ("Caída hacia adelante", "🤸"),
+    "backwardFall": ("Caída hacia atrás", "🔙"),
+    "lateralFall": ("Caída lateral", "↔️"),
+    "Walking": ("Caminar", "🚶"),
+    "Jogging": ("Trotar", "🏃"),
+    "GoUpstairs": ("Subir escaleras", "🪜"),
+    "Sitting": ("Sentarse", "🪑"),
+    "Bending": ("Agacharse", "🙇"),
+    "Hopping": ("Saltar", "🦘"),
+    "Aplausing": ("Aplaudir", "👏"),
+    "OpeningDoor": ("Abrir una puerta", "🚪"),
 }
 
 NOMBRES_FEATURES = {
@@ -55,13 +55,80 @@ NOMBRES_FEATURES = {
     "max": "Máximo", "min": "Mínimo", "range": "Rango", "corr": "Correlación",
 }
 NOMBRES_SENALES = {
-    "X": "eje X", "Y": "eje Y", "Z": "eje Z", "N_XYZ": "norma euclidiana",
+    "X": "eje X", "Y": "eje Y", "Z": "eje Z", "N_XYZ": "intensidad total",
     "N_HOR": "norma horizontal", "N_VER": "norma vertical",
-    "XY": "X-Y", "XZ": "X-Z", "YZ": "Y-Z", "NV": "norma-vertical",
-    "NH": "norma-horizontal", "HV": "horizontal-vertical",
+    "XY": "X-Y", "XZ": "X-Z", "YZ": "Y-Z", "NV": "intensidad-vertical",
+    "NH": "intensidad-horizontal", "HV": "horizontal-vertical",
 }
 
-COLORES = {"X": "#4C78A8", "Y": "#F58518", "Z": "#54A24B", "N_XYZ": "#7F3C8D"}
+# Características explicadas con palabras sencillas (paso 3 de "Cómo decide")
+FEATURES_SENCILLAS = [
+    ("max_N_XYZ", "💥 Golpe más fuerte",
+     "La intensidad máxima del movimiento. Una caída termina en un impacto."),
+    ("range_N_XYZ", "📈 Cambio brusco",
+     "Diferencia entre el momento más suave y el más fuerte."),
+    ("std_Z", "〰️ Agitación del eje Z",
+     "Cuánto varía la aceleración en el eje Z. Es la variable más importante "
+     "para el modelo."),
+    ("range_Z", "↕️ Recorrido del eje Z",
+     "Distancia entre el valor más alto y el más bajo del eje Z."),
+    ("var_Y", "〰️ Agitación del eje Y",
+     "Cuánto varía la aceleración en el eje Y."),
+]
+
+AZUL, AZUL_OSCURO = "#1F6FB2", "#0F2A4A"
+ROJO, VERDE, AMBAR = "#E4572E", "#2E9E6B", "#F2A541"
+COLORES = {"X": "#5B8FF9", "Y": "#F6903D", "Z": "#61C9A8", "N_XYZ": "#6C3FC5"}
+
+CSS = f"""
+<style>
+.block-container {{padding-top: 2rem; max-width: 1250px;}}
+h1, h2, h3 {{letter-spacing: -0.01em;}}
+.hero {{
+  background: linear-gradient(120deg, {AZUL_OSCURO} 0%, {AZUL} 60%, #3FA7D6 100%);
+  color: white; padding: 2.2rem 2.4rem; border-radius: 22px; margin-bottom: 1.2rem;
+  box-shadow: 0 12px 30px rgba(15,42,74,.18);
+}}
+.hero h1 {{color: white; font-size: 2.3rem; margin: 0 0 .4rem 0; padding: 0;}}
+.hero p {{font-size: 1.12rem; opacity: .93; margin: 0; max-width: 820px;}}
+.hero .chips {{margin-top: 1.1rem;}}
+.chip {{display: inline-block; background: rgba(255,255,255,.16);
+  border: 1px solid rgba(255,255,255,.28); padding: .32rem .8rem;
+  border-radius: 999px; margin: .2rem .35rem .2rem 0; font-size: .92rem;}}
+.card {{background: white; border: 1px solid #E5EAF2; border-radius: 18px;
+  padding: 1.2rem 1.3rem; height: 100%; box-shadow: 0 4px 14px rgba(15,42,74,.05);}}
+.card h4 {{margin: .2rem 0 .45rem 0; font-size: 1.08rem; color: {AZUL_OSCURO};}}
+.card p {{margin: 0; color: #4A5B6E; font-size: .96rem; line-height: 1.45;}}
+.card .icono {{font-size: 1.9rem;}}
+.paso {{display: inline-flex; align-items: center; gap: .55rem; font-weight: 700;
+  color: {AZUL_OSCURO}; font-size: 1.18rem; margin: .4rem 0 .5rem 0;}}
+.paso .num {{background: {AZUL}; color: white; border-radius: 999px; width: 1.8rem;
+  height: 1.8rem; display: inline-flex; align-items: center; justify-content: center;
+  font-size: .95rem;}}
+.tip {{background: #F1F6FD; border-left: 4px solid {AZUL}; border-radius: 10px;
+  padding: .75rem 1rem; color: #2B3D52; font-size: .95rem; margin: .5rem 0 .8rem 0;}}
+.resultado {{border-radius: 20px; padding: 1.3rem 1.5rem; color: white;
+  box-shadow: 0 10px 24px rgba(0,0,0,.12);}}
+.resultado.caida {{background: linear-gradient(135deg, #C0392B, {ROJO});}}
+.resultado.normal {{background: linear-gradient(135deg, #1E7F55, {VERDE});}}
+.resultado .etq {{font-size: .85rem; text-transform: uppercase; letter-spacing: .08em;
+  opacity: .85;}}
+.resultado .valor {{font-size: 2rem; font-weight: 800; margin: .15rem 0 .35rem 0;}}
+.resultado .detalle {{font-size: 1rem; opacity: .95;}}
+.veredicto {{border-radius: 14px; padding: .7rem 1rem; font-weight: 600;
+  margin-top: .7rem;}}
+.veredicto.ok {{background: #E7F6EF; color: #1E7F55;}}
+.veredicto.mal {{background: #FDECE8; color: #B03A22;}}
+.persona {{background: #F7F9FC; border-radius: 14px; padding: .8rem 1rem;
+  font-size: .93rem; color: #3A4B5E; border: 1px solid #E5EAF2;}}
+.glosario dt {{font-weight: 700; color: {AZUL_OSCURO}; margin-top: .8rem;}}
+.glosario dd {{margin: .15rem 0 0 0; color: #4A5B6E;}}
+div[data-testid="stMetric"] {{background: #F7F9FC; border: 1px solid #E5EAF2;
+  border-radius: 14px; padding: .7rem .9rem;}}
+button[data-baseweb="tab"] p {{font-size: 1.02rem; font-weight: 600;}}
+.pie {{text-align: center; color: #7A8899; font-size: .88rem; margin-top: 1rem;}}
+</style>
+"""
 
 
 def nombre_legible(feat: str) -> str:
@@ -71,8 +138,22 @@ def nombre_legible(feat: str) -> str:
     return f"{NOMBRES_FEATURES.get(stat, stat)} · {NOMBRES_SENALES.get(senal, senal)}"
 
 
+def paso(num, texto):
+    st.markdown(f'<div class="paso"><span class="num">{num}</span>{texto}</div>',
+                unsafe_allow_html=True)
+
+
+def tip(texto):
+    st.markdown(f'<div class="tip">💡 {texto}</div>', unsafe_allow_html=True)
+
+
+def tarjeta(icono, titulo, texto):
+    st.markdown(f'<div class="card"><div class="icono">{icono}</div>'
+                f'<h4>{titulo}</h4><p>{texto}</p></div>', unsafe_allow_html=True)
+
+
 # --------------------------------------------------------------------------
-# Lógica copiada de los scripts del proyecto
+# Lógica copiada de los scripts del proyecto (sin cambios)
 # --------------------------------------------------------------------------
 def safe_correlation(x, y):
     if x.std() == 0 or y.std() == 0:
@@ -134,13 +215,15 @@ def cargar_catalogo():
     cat["ruta"] = cat["FileName"].str.replace("\\", "/", regex=False)
     cat = cat[cat["ruta"].map(lambda r: (WEDA_DIR / r).exists())]
     cat["es_caida"] = cat["Type_of_Movement"].str.upper().eq("FALL")
-    cat["actividad"] = cat["Description_of_movement"].map(ACTIVIDADES).fillna(
-        cat["Description_of_movement"])
+    info = cat["Description_of_movement"].map(ACTIVIDADES)
+    cat["actividad"] = info.str[0].fillna(cat["Description_of_movement"])
+    cat["emoji"] = info.str[1].fillna("•")
     cat["en_prueba"] = cat["FileName"].isin(test_files)
     partes = cat["ruta"].str.split("/").str[-1].str.split("_")
     cat["sujeto"] = partes.str[1]
     cat["repeticion"] = partes.str[2]
-    return cat.reset_index(drop=True), scaler, feature_cols, medias_clase
+    return (cat.reset_index(drop=True), scaler, feature_cols, medias_clase,
+            {"uma": len(uma), "weda": len(weda), "total": len(df)})
 
 
 @st.cache_data
@@ -151,7 +234,8 @@ def cargar_senal(ruta: str) -> pd.DataFrame:
     return d
 
 
-def predecir(senal, inicio, persona, modelo, scaler, feature_cols):
+def preparar(senal, inicio, persona):
+    """Ventana -> 42 características + edad, altura, peso -> fila escalada."""
     w = senal.iloc[inicio:min(len(senal), inicio + WS)].copy()
     w["N_HOR"] = np.sqrt(w["Y"] ** 2 + w["Z"] ** 2)
     w["N_VER"] = np.sqrt(w["X"] ** 2 + w["Z"] ** 2)
@@ -160,19 +244,26 @@ def predecir(senal, inicio, persona, modelo, scaler, feature_cols):
             "Weight": persona["Weight"], **feats}
     X = pd.DataFrame([fila])[feature_cols]
     Xs = pd.DataFrame(scaler.transform(X), columns=feature_cols)
-    prob = float(modelo.predict_proba(Xs)[0, 1])
-    return prob, X.iloc[0]
+    return X.iloc[0], Xs
 
 
-def features_por_ventana(senal: pd.DataFrame, paso: int) -> tuple[np.ndarray, pd.DataFrame]:
-    """Las mismas 42 características de calculate_features, pero calculadas para
+def predecir(senal, inicio, persona):
+    valores, Xs = preparar(senal, inicio, persona)
+    return float(modelo.predict_proba(Xs)[0, 1]), valores
+
+
+def votos_arboles(senal, inicio, persona) -> np.ndarray:
+    """Probabilidad de caída que da cada árbol del bosque por separado."""
+    _, Xs = preparar(senal, inicio, persona)
+    arboles = modelo.named_steps["model"].estimators_
+    return np.array([a.predict_proba(Xs.to_numpy())[0, 1] for a in arboles])
+
+
+def features_por_ventana(senal: pd.DataFrame, paso_: int):
+    """Las mismas 42 características de calculate_features, calculadas para
     muchas ventanas a la vez (versión vectorizada, mismos resultados)."""
     n = len(senal)
-    if n <= WS:
-        return np.array([0]), pd.DataFrame([calculate_features(senal.assign(
-            N_HOR=np.sqrt(senal.Y ** 2 + senal.Z ** 2),
-            N_VER=np.sqrt(senal.X ** 2 + senal.Z ** 2)))])
-    inicios = np.arange(0, n - WS + 1, paso)
+    inicios = np.arange(0, n - WS + 1, paso_)
     X, Y, Z = (senal[c].to_numpy(float) for c in ("X", "Y", "Z"))
     señales = {"X": X, "Y": Y, "Z": Z, "N_XYZ": np.sqrt(X**2 + Y**2 + Z**2),
                "N_HOR": np.sqrt(Y**2 + Z**2), "N_VER": np.sqrt(X**2 + Z**2)}
@@ -208,8 +299,8 @@ def features_por_ventana(senal: pd.DataFrame, paso: int) -> tuple[np.ndarray, pd
 def curva_alarma(ruta: str, edad: float, altura: float, peso: float):
     """Probabilidad de caída al deslizar la ventana por toda la grabación."""
     senal = cargar_senal(ruta)
-    paso = max(1, (len(senal) - WS) // 250)
-    inicios, feats = features_por_ventana(senal, paso)
+    paso_ = max(1, (len(senal) - WS) // 250)
+    inicios, feats = features_por_ventana(senal, paso_)
     feats.insert(0, "Weight", peso)
     feats.insert(0, "Height", altura)
     feats.insert(0, "Age", edad)
@@ -224,255 +315,521 @@ def probabilidades_prueba() -> pd.DataFrame:
     probs = []
     for _, r in prueba.iterrows():
         s = cargar_senal(r.ruta)
-        probs.append(predecir(s, ventana_entrenamiento(s["N_XYZ"]), r, modelo,
-                              scaler, feature_cols)[0])
+        probs.append(predecir(s, ventana_entrenamiento(s["N_XYZ"]), r)[0])
     prueba["prob"] = probs
     return prueba
 
 
-def grafica_senal(senal, inicio, inicios_curva=None, probs=None, umbral=None,
-                  mostrar_pico=True, alto=360):
-    filas = 2 if probs is not None else 1
+# --------------------------------------------------------------------------
+# Gráficas
+# --------------------------------------------------------------------------
+def layout_base(fig, alto, **kw):
+    fig.update_layout(height=alto, margin=dict(l=10, r=10, t=36, b=10),
+                      plot_bgcolor="white", paper_bgcolor="white",
+                      font=dict(family="Source Sans Pro, sans-serif", size=13),
+                      legend=dict(orientation="h", y=1.12, x=0), **kw)
+    fig.update_xaxes(showgrid=True, gridcolor="#EEF2F7", zeroline=False)
+    fig.update_yaxes(showgrid=True, gridcolor="#EEF2F7", zeroline=False)
+    return fig
+
+
+def grafica_senal(senal, inicio=None, ejes=False, marcar_golpe=True, alto=340,
+                  curva=None, umbral=0.5):
+    filas = 2 if curva is not None else 1
     fig = make_subplots(rows=filas, cols=1, shared_xaxes=True,
-                        row_heights=[0.62, 0.38][:filas] if filas == 2 else [1],
-                        vertical_spacing=0.08)
-    for col, nombre in [("X", "Eje X"), ("Y", "Eje Y"), ("Z", "Eje Z"),
-                        ("N_XYZ", "Norma (intensidad total)")]:
-        fig.add_scatter(y=senal[col], name=nombre, mode="lines", row=1, col=1,
-                        line=dict(color=COLORES[col],
-                                  width=2.5 if col == "N_XYZ" else 1.4))
+                        row_heights=[0.6, 0.4] if filas == 2 else [1],
+                        vertical_spacing=0.1)
+    if ejes:
+        for col, nombre in [("X", "Eje X"), ("Y", "Eje Y"), ("Z", "Eje Z")]:
+            fig.add_scatter(y=senal[col], name=nombre, mode="lines", row=1, col=1,
+                            line=dict(color=COLORES[col], width=1.3))
+    fig.add_scatter(y=senal["N_XYZ"], name="Intensidad total del movimiento",
+                    mode="lines", row=1, col=1,
+                    line=dict(color=COLORES["N_XYZ"], width=2.6))
     if inicio is not None:
-        fig.add_vrect(x0=inicio, x1=min(len(senal), inicio + WS) - 1,
-                      fillcolor="#FFD166", opacity=0.25, line_width=0,
-                      row=1, col=1)
-    if mostrar_pico:
-        fig.add_vline(x=int(senal["N_XYZ"].idxmax()), line_dash="dot",
-                      line_color="#7F3C8D", row=1, col=1)
+        fin = min(len(senal), inicio + WS) - 1
+        fig.add_vrect(x0=inicio, x1=fin, fillcolor=AMBAR, opacity=0.18,
+                      line_width=0, row=1, col=1)
+        fig.add_annotation(x=(inicio + fin) / 2, y=0.02, yref="y domain",
+                           text="🟨 lo que analiza el modelo (1,5 s)",
+                           showarrow=False, font=dict(color="#A86A00", size=12),
+                           yanchor="bottom", bgcolor="rgba(255,255,255,.8)")
+    if marcar_golpe:
+        pico = int(senal["N_XYZ"].idxmax())
+        fig.add_annotation(x=pico, y=float(senal["N_XYZ"].max()), xref="x", yref="y",
+                           text="💥 movimiento más fuerte", showarrow=True,
+                           arrowhead=2, ax=60, ay=-30, font=dict(size=12),
+                           bgcolor="rgba(255,255,255,.85)")
     fig.update_yaxes(title_text="Aceleración (m/s²)", row=1, col=1)
 
-    if probs is not None:
-        centros = inicios_curva + WS // 2
-        alarma = np.where(probs >= umbral, probs, np.nan)
+    if curva is not None:
+        inicios_c, probs = curva
+        centros = inicios_c + WS // 2
         fig.add_scatter(x=centros, y=probs, mode="lines", name="Probabilidad de caída",
-                        line=dict(color="#555", width=2), row=2, col=1)
-        fig.add_scatter(x=centros, y=alarma, mode="lines", name="Alarma activada",
-                        line=dict(color="#E45756", width=4), fill="tozeroy",
-                        fillcolor="rgba(228,87,86,0.25)", row=2, col=1)
-        fig.add_hline(y=umbral, line_dash="dash", line_color="#E45756", row=2, col=1,
-                      annotation_text=f"umbral {umbral:.0%}",
-                      annotation_position="top left")
+                        line=dict(color="#56657A", width=2), row=2, col=1)
+        fig.add_scatter(x=centros, y=np.where(probs >= umbral, probs, np.nan),
+                        mode="lines", name="🔔 Alarma sonando",
+                        line=dict(color=ROJO, width=4), fill="tozeroy",
+                        fillcolor="rgba(228,87,46,.2)", row=2, col=1)
+        fig.add_hline(y=umbral, line_dash="dash", line_color=ROJO, row=2, col=1)
         if inicio is not None:
-            fig.add_vline(x=inicio + WS // 2, line_color="#FFB000", line_width=2,
+            fig.add_vline(x=inicio + WS // 2, line_color=AMBAR, line_width=2,
                           row=2, col=1)
-        fig.update_yaxes(title_text="P(caída)", range=[0, 1.05], tickformat=".0%",
+        fig.update_yaxes(title_text="¿Caída?", range=[0, 1.05], tickformat=".0%",
                          row=2, col=1)
-    fig.update_xaxes(title_text="Muestra", row=filas, col=1)
-    fig.update_layout(height=alto, margin=dict(l=10, r=10, t=30, b=10),
-                      legend=dict(orientation="h", y=1.1))
+    fig.update_xaxes(title_text="Tiempo (muestras)", row=filas, col=1)
+    return layout_base(fig, alto)
+
+
+def medidor(prob, umbral):
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number", value=prob * 100,
+        number=dict(suffix=" %", valueformat=".0f", font=dict(size=40)),
+        title=dict(text="Probabilidad de caída", font=dict(size=15)),
+        gauge=dict(
+            axis=dict(range=[0, 100], ticksuffix="%"),
+            bar=dict(color=ROJO if prob >= umbral else VERDE, thickness=0.3),
+            steps=[dict(range=[0, umbral * 100], color="#E7F6EF"),
+                   dict(range=[umbral * 100, 100], color="#FDECE8")],
+            threshold=dict(line=dict(color="#333", width=3), thickness=0.85,
+                           value=umbral * 100))))
+    fig.update_layout(height=230, margin=dict(l=25, r=25, t=50, b=5))
+    return fig
+
+
+def grafica_votos(votos):
+    n = len(votos)
+    cols = 20
+    orden = np.argsort(-votos)
+    xs = np.arange(n) % cols
+    ys = -(np.arange(n) // cols)
+    colores = [ROJO if votos[i] >= 0.5 else VERDE for i in orden]
+    texto = [f"Árbol {i + 1}: {votos[i]:.0%} caída" for i in orden]
+    fig = go.Figure(go.Scatter(
+        x=xs, y=ys, mode="text+markers", text=["🌳"] * n,
+        textfont=dict(size=16), marker=dict(size=30, color=colores, opacity=.3,
+                                            symbol="square"),
+        hovertext=texto, hoverinfo="text"))
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    fig.update_layout(height=60 + 38 * int(np.ceil(n / cols)),
+                      margin=dict(l=0, r=0, t=0, b=0), plot_bgcolor="white",
+                      showlegend=False)
     return fig
 
 
 # --------------------------------------------------------------------------
-# Interfaz
+# Página
 # --------------------------------------------------------------------------
-st.set_page_config(page_title="Detección de Caídas · WristFall", page_icon="⌚",
-                   layout="wide")
+st.set_page_config(page_title="Detección de Caídas con IA · WristFall",
+                   page_icon="⌚", layout="wide", initial_sidebar_state="collapsed")
+st.markdown(CSS, unsafe_allow_html=True)
 
 modelo = cargar_modelo()
-catalogo, scaler, feature_cols, medias_clase = cargar_catalogo()
+catalogo, scaler, feature_cols, medias_clase, conteos = cargar_catalogo()
 importancias = pd.Series(modelo.named_steps["model"].feature_importances_,
                          index=feature_cols).sort_values(ascending=False)
+N_ARBOLES = len(modelo.named_steps["model"].estimators_)
+ss = st.session_state
+ss.setdefault("umbral", 0.5)
+umbral = ss["umbral"]
 
-with st.sidebar:
-    st.header("🎚️ Umbral de alarma")
-    umbral = st.slider(
-        "¿Desde qué probabilidad suena la alarma?", 0.05, 0.95, 0.50, 0.05,
-        format="%.2f",
-        help="El modelo da una probabilidad de caída. Si supera este umbral, el "
-             "reloj avisaría. Un umbral bajo detecta más caídas pero da más falsas "
-             "alarmas; uno alto, al revés.")
-    st.caption(f"Alarma si P(caída) ≥ **{umbral:.0%}**. Afecta a todas las pestañas.")
-    st.divider()
-    st.markdown("**Cómo usar esta demo**\n\n"
-                "1. 🔬 Prueba el modelo con grabaciones reales.\n"
-                "2. 🎮 Compite contra el modelo.\n"
-                "3. ⚖️ Ajusta el umbral y mira los errores.")
+st.markdown(f"""
+<div class="hero">
+  <h1>⌚ ¿Se cayó o solo se movió?</h1>
+  <p>Un sistema de <b>inteligencia artificial</b> que reconoce caídas usando solo el
+  movimiento de la muñeca, como lo mediría un reloj inteligente. Aquí puedes probarlo
+  con grabaciones reales, sin instalar nada y sin saber programar.</p>
+  <div class="chips">
+    <span class="chip">🎯 Exactitud 92,55 %</span>
+    <span class="chip">📊 ROC-AUC 97,41 %</span>
+    <span class="chip">🌳 Random Forest ({N_ARBOLES} árboles)</span>
+    <span class="chip">🗂️ {conteos['total']} grabaciones en total</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
-st.title("⌚ Sistema de Detección de Caídas con Machine Learning")
-st.markdown(
-    "Un reloj o pulsera con acelerómetro mide cómo se mueve la muñeca. "
-    "Este sistema analiza **1,5 segundos** de esa señal y decide si la persona "
-    "**se cayó** o estaba haciendo una **actividad normal**. "
-    "Elige una grabación real y mira cómo decide el modelo."
-)
+tab_inicio, tab_probar, tab_como, tab_reto, tab_calidad, tab_glosario = st.tabs([
+    "🏠 Empieza aquí", "🔬 Pruébalo tú", "🧠 Cómo decide", "🎮 Reto",
+    "📈 ¿Qué tan bueno es?", "📖 Glosario"])
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Exactitud", "92,55 %")
-c2.metric("ROC-AUC", "97,41 %")
-c3.metric("Algoritmo", "Random Forest")
-c4.metric("Variables por ventana", "45")
+# ======================================================================== INICIO
+with tab_inicio:
+    st.markdown("### ¿De qué trata este proyecto?")
+    a, b, c = st.columns(3, gap="medium")
+    with a:
+        tarjeta("🧓", "El problema",
+                "Las caídas son una de las principales causas de lesiones en adultos "
+                "mayores. Si nadie se entera a tiempo, las consecuencias empeoran.")
+    with b:
+        tarjeta("⌚", "La idea",
+                "Un reloj o pulsera tiene un <b>acelerómetro</b>: un sensor que mide "
+                "cómo se mueve la muñeca en tres direcciones (X, Y y Z).")
+    with c:
+        tarjeta("🤖", "La solución",
+                "Un modelo de <b>Machine Learning</b> aprendió, con cientos de "
+                "ejemplos, a distinguir una caída de actividades normales como "
+                "caminar o sentarse.")
 
-tab_probar, tab_reto, tab_umbral, tab_como, tab_resultados = st.tabs(
-    ["🔬 Probar el modelo", "🎮 Reto: tú vs el modelo", "⚖️ Umbral y errores",
-     "⚙️ Cómo funciona", "📊 Resultados"])
+    st.markdown("### ¿Cómo funciona, en 4 pasos?")
+    p1, p2, p3, p4 = st.columns(4, gap="medium")
+    with p1:
+        tarjeta("📡", "1 · Medir",
+                "El sensor registra la aceleración de la muñeca muchas veces por "
+                "segundo.")
+    with p2:
+        tarjeta("✂️", "2 · Recortar",
+                "Se toman 1,5 segundos alrededor del movimiento más fuerte.")
+    with p3:
+        tarjeta("🧮", "3 · Resumir",
+                "Esos datos se resumen en 42 números: qué tan fuerte, qué tan "
+                "brusco, qué tan agitado fue el movimiento…")
+    with p4:
+        tarjeta("🌳", "4 · Decidir",
+                f"{N_ARBOLES} árboles de decisión votan. Si la mayoría dice "
+                "«caída», suena la alarma.")
 
-# ---------------------------------------------------------------- Probar
+    st.markdown("### ¿Qué puedes hacer en esta página?")
+    g1, g2, g3, g4 = st.columns(4, gap="medium")
+    with g1:
+        tarjeta("🔬", "Pruébalo tú",
+                "Elige un movimiento real y mira qué responde el sistema.")
+    with g2:
+        tarjeta("🧠", "Cómo decide",
+                "Recorre paso a paso lo que pasa dentro del modelo.")
+    with g3:
+        tarjeta("🎮", "Reto",
+                "Intenta reconocer caídas tú mismo y compite contra la IA.")
+    with g4:
+        tarjeta("📈", "¿Qué tan bueno es?",
+                "Descubre cuándo acierta, cuándo falla y por qué.")
+    st.write("")
+    tip("Empieza por la pestaña <b>🔬 Pruébalo tú</b>, arriba. Si encuentras una "
+        "palabra que no conoces, búscala en el <b>📖 Glosario</b>.")
+
+    with st.expander("🗂️ ¿De dónde salen los datos?"):
+        st.markdown(
+            f"- **UMAFall** (Universidad de Málaga): {conteos['uma']} grabaciones.\n"
+            f"- **WEDA-Fall**: {conteos['weda']} grabaciones de un reloj en la "
+            "muñeca, de personas entre 20 y 95 años.\n\n"
+            "Voluntarios simularon caídas (hacia adelante, hacia atrás y de lado) "
+            "y realizaron actividades cotidianas. Las grabaciones que puedes probar "
+            "en esta página son las de WEDA-Fall.")
+
+# ======================================================================== PROBAR
 with tab_probar:
-    izq, der = st.columns([1, 2.4], gap="large")
+    izq, der = st.columns([1, 1.9], gap="large")
 
     with izq:
-        st.subheader("1. Elige una grabación")
-        tipo = st.radio("Tipo de movimiento", ["Caídas", "Actividades normales"],
-                        horizontal=True)
+        paso(1, "Elige un movimiento")
+        tipo = st.segmented_control(
+            "¿Qué quieres probar?", ["🚨 Caídas", "🚶 Actividades cotidianas"],
+            default="🚨 Caídas", key="tipo") or "🚨 Caídas"
+        es_caida_sel = tipo.startswith("🚨")
+        base = catalogo[catalogo["es_caida"] == es_caida_sel]
         solo_prueba = st.toggle(
-            "Solo grabaciones que el modelo nunca vio", value=True,
-            help="El 20 % de los datos se reservó como conjunto de prueba y no se "
-                 "usó para entrenar. Así la prueba es justa.")
-        sub = catalogo[catalogo["es_caida"] == (tipo == "Caídas")]
+            "Usar solo grabaciones que el modelo nunca vio", value=True,
+            help="El 20 % de los datos se guardó aparte y no se usó para entrenar. "
+                 "Así la prueba es justa, como un examen con preguntas nuevas.")
         if solo_prueba:
-            sub = sub[sub["en_prueba"]]
-        actividad = st.selectbox("Actividad", sorted(sub["actividad"].unique()))
-        sub = sub[sub["actividad"] == actividad].sort_values(["sujeto", "repeticion"])
+            base = base[base["en_prueba"]]
+        acts = (base.drop_duplicates("actividad").sort_values("actividad")
+                [["actividad", "emoji"]])
+        etq_act = {r.actividad: f"{r.emoji} {r.actividad}" for r in acts.itertuples()}
+        if ss.get("actividad") not in etq_act:
+            ss["actividad"] = next(iter(etq_act))
+        actividad = st.pills("Movimiento", list(etq_act), format_func=etq_act.get,
+                             key="actividad") or next(iter(etq_act))
+        sub = base[base["actividad"] == actividad].sort_values(["sujeto", "repeticion"])
         etiquetas = {i: f"Persona {r.sujeto[1:]} · intento {r.repeticion[1:]}"
                      for i, r in sub.iterrows()}
         opciones = list(etiquetas)
-        if st.session_state.get("grabacion") not in opciones:
-            st.session_state["grabacion"] = opciones[0]
+        if ss.get("grabacion") not in opciones:
+            ss["grabacion"] = opciones[0]
 
         def elegir_al_azar():
-            st.session_state["grabacion"] = int(np.random.choice(opciones))
+            ss["grabacion"] = int(np.random.choice(opciones))
 
-        idx = st.selectbox("Grabación", opciones, format_func=etiquetas.get,
-                           key="grabacion")
-        st.button("🎲 Otra grabación al azar", on_click=elegir_al_azar,
-                  width="stretch")
-
+        idx = st.selectbox(f"Grabación ({len(opciones)} disponibles)", opciones,
+                           format_func=etiquetas.get, key="grabacion")
+        st.button("🎲 Probar otra al azar", on_click=elegir_al_azar, width="stretch")
         reg = catalogo.loc[idx]
-        st.caption(
-            f"Archivo: `{reg.ruta}`  \n"
-            + ("✅ No se usó para entrenar" if reg.en_prueba
-               else "⚠️ Se usó para entrenar el modelo"))
+        ss["reg_idx"] = idx
 
-        with st.expander("🧓 Cambia los datos de la persona", expanded=False):
-            st.caption("El modelo también recibe edad, altura y peso. Cámbialos y "
-                       "mira si la decisión cambia con la misma señal.")
-            edad = st.slider("Edad (años)", 18, 95, int(reg.Age), key=f"edad_{idx}")
-            altura = st.slider("Altura (cm)", 140, 200, int(reg.Height),
-                               key=f"altura_{idx}")
-            peso = st.slider("Peso (kg)", 40.0, 130.0, float(reg.Weight), 0.5,
-                             key=f"peso_{idx}")
-            cambiado = (edad, altura, peso) != (int(reg.Age), int(reg.Height),
-                                               float(reg.Weight))
-            st.caption(f"Valores reales: {int(reg.Age)} años · {int(reg.Height)} cm · "
-                       f"{reg.Weight:g} kg · sexo {reg.Gender}")
+        edad = int(ss.get(f"edad_{idx}", int(reg.Age)))
+        altura = int(ss.get(f"altura_{idx}", int(reg.Height)))
+        peso = float(ss.get(f"peso_{idx}", float(reg.Weight)))
         persona = {"Age": edad, "Height": altura, "Weight": peso}
+        st.markdown(
+            f'<div class="persona">👤 <b>Persona de la grabación</b><br>'
+            f'{int(reg.Age)} años · {int(reg.Height)} cm · {reg.Weight:g} kg · '
+            f'{"hombre" if reg.Gender == "M" else "mujer"}<br>'
+            + ("✅ El modelo nunca vio esta grabación" if reg.en_prueba
+               else "⚠️ El modelo usó esta grabación para aprender")
+            + "</div>", unsafe_allow_html=True)
 
     senal = cargar_senal(reg.ruta)
-    inicio_default = ventana_entrenamiento(senal["N_XYZ"])
     max_inicio = max(0, len(senal) - WS)
+    inicio_default = min(ventana_entrenamiento(senal["N_XYZ"]), max_inicio)
+    inicio = int(ss.get(f"ventana_{idx}", inicio_default))
+    prob, valores = predecir(senal, inicio, persona)
+    pred_caida = prob >= umbral
 
     with der:
-        st.subheader("2. Mira la señal y la ventana analizada")
-        if max_inicio > 0:
-            inicio = st.slider(
-                "Mueve la ventana de 1,5 s por la señal", 0, max_inicio,
-                min(inicio_default, max_inicio), key=f"ventana_{idx}",
-                help="Por defecto la ventana se centra en el pico de aceleración, "
-                     "igual que al entrenar. Muévela para ver qué pasa en otros "
-                     "momentos de la grabación.")
-        else:
-            inicio = 0
-            st.caption("La grabación dura justo una ventana: se analiza completa.")
-
-        modo_continuo = st.toggle(
-            "📡 Modo reloj: analizar toda la grabación", value=True,
-            help="Simula un reloj que revisa la señal continuamente: calcula la "
-                 "probabilidad de caída para cada posición de la ventana.")
-        if modo_continuo and max_inicio > 0:
-            inicios_c, probs_c = curva_alarma(reg.ruta, edad, altura, peso)
-            st.plotly_chart(grafica_senal(senal, inicio, inicios_c, probs_c, umbral,
-                                          alto=520), width="stretch")
-            n_alarma = int((probs_c >= umbral).sum())
-            if n_alarma:
-                st.caption(f"🔴 La alarma se activaría en {n_alarma / len(probs_c):.0%} "
-                           "de las posiciones de la ventana (zona roja). La línea "
-                           "naranja es la ventana que elegiste arriba.")
+        paso(2, "Esto responde el sistema")
+        r1, r2 = st.columns([1.15, 1])
+        with r1:
+            clase = "caida" if pred_caida else "normal"
+            titulo = "🚨 ¡Caída detectada!" if pred_caida else "🙂 Todo normal"
+            detalle = ("El reloj enviaría una alerta." if pred_caida
+                       else "El reloj no haría nada.")
+            st.markdown(
+                f'<div class="resultado {clase}"><div class="etq">El sistema dice</div>'
+                f'<div class="valor">{titulo}</div><div class="detalle">{detalle}<br>'
+                f'Lo que pasó en realidad: <b>{reg.emoji} {reg.actividad}</b></div></div>',
+                unsafe_allow_html=True)
+            if pred_caida == bool(reg.es_caida):
+                st.markdown('<div class="veredicto ok">✔ El sistema acertó</div>',
+                            unsafe_allow_html=True)
             else:
-                st.caption("🟢 Con este umbral, la alarma no se activaría en ningún "
-                           "momento de la grabación.")
-        else:
-            st.plotly_chart(grafica_senal(senal, inicio), width="stretch")
-            st.caption("Zona amarilla: ventana analizada · línea punteada: pico de "
-                       "aceleración.")
+                st.markdown(
+                    '<div class="veredicto mal">✘ El sistema se equivocó. Ningún modelo '
+                    'es perfecto: mira cuánto falla en «📈 ¿Qué tan bueno es?».</div>',
+                    unsafe_allow_html=True)
+        with r2:
+            st.plotly_chart(medidor(prob, umbral), width="stretch",
+                            config={"displayModeBar": False})
+            st.caption(f"La aguja negra es el umbral ({umbral:.0%}): por encima, "
+                       "suena la alarma.")
 
-        st.subheader("3. Decisión del modelo")
-        prob, valores = predecir(senal, inicio, persona, modelo, scaler, feature_cols)
-        pred_caida = prob >= umbral
-        acierto = pred_caida == bool(reg.es_caida)
-
-        r1, r2, r3 = st.columns(3)
-        r1.metric("El modelo dice", "🚨 CAÍDA" if pred_caida else "🙂 Actividad normal")
-        r2.metric("Probabilidad de caída", f"{prob:.0%}")
-        r3.metric("En realidad era", "Caída" if reg.es_caida else "Actividad normal")
-        st.progress(prob)
-        if acierto:
-            st.success("El modelo acertó.")
-        else:
-            st.error("El modelo se equivocó en este caso. Ningún modelo es perfecto: "
-                     "en la pestaña ⚖️ Umbral y errores puedes ver con qué frecuencia "
-                     "falla.")
-        if inicio != min(inicio_default, max_inicio):
-            st.info("Moviste la ventana: el modelo se entrenó con ventanas centradas "
-                    "en el pico, así que lejos de él suele ver una actividad normal.")
-        if cambiado:
-            prob_real, _ = predecir(senal, inicio, reg, modelo, scaler, feature_cols)
-            st.info(f"Con los datos reales de la persona la probabilidad era "
-                    f"**{prob_real:.0%}**; con los que pusiste es **{prob:.0%}**.")
+        paso(3, "Mira el movimiento")
+        ver_ejes = st.toggle("Mostrar también los ejes X, Y, Z", value=False)
+        st.plotly_chart(grafica_senal(senal, inicio, ejes=ver_ejes), width="stretch")
+        tip("La línea morada es la <b>intensidad total</b> del movimiento. En una caída "
+            "suele verse un pico alto (el golpe) seguido de calma. La zona amarilla "
+            "son los 1,5 segundos que el modelo analiza.")
 
     st.divider()
-    st.subheader("4. ¿En qué se fijó el modelo?")
+    paso(4, "🧪 Experimenta: cambia algo y mira qué pasa")
+    st.caption("Cada experimento responde una pregunta. El resultado se actualiza aquí "
+               "y en el paso 2.")
     st.markdown(
-        "Estas son las características que más pesan en la decisión del Random "
-        "Forest. Compara el valor de esta ventana con el promedio de las caídas y "
-        "de las actividades normales de WEDA-Fall.")
-    top = [f for f in importancias.index if f not in ("Age", "Height", "Weight")][:8]
-    tabla = pd.DataFrame({
-        "Característica": [nombre_legible(f) for f in top],
-        "Importancia": [importancias[f] for f in top],
-        "Esta ventana": [valores[f] for f in top],
-        "Promedio caídas": [medias_clase.loc[1, f] for f in top],
-        "Promedio actividades": [medias_clase.loc[0, f] for f in top],
-    })
-    tabla["Se parece más a"] = np.where(
-        (tabla["Esta ventana"] - tabla["Promedio caídas"]).abs()
-        < (tabla["Esta ventana"] - tabla["Promedio actividades"]).abs(),
-        "🚨 caída", "🙂 actividad")
-    st.dataframe(
-        tabla, hide_index=True, width="stretch",
-        column_config={
-            "Importancia": st.column_config.ProgressColumn(
-                format="%.3f", min_value=0, max_value=float(importancias.max())),
-            "Esta ventana": st.column_config.NumberColumn(format="%.2f"),
-            "Promedio caídas": st.column_config.NumberColumn(format="%.2f"),
-            "Promedio actividades": st.column_config.NumberColumn(format="%.2f"),
-        })
-    with st.expander("Ver las 45 variables que recibe el modelo"):
-        st.dataframe(
-            pd.DataFrame({"Variable": [nombre_legible(f) for f in feature_cols],
-                          "Código": feature_cols,
-                          "Valor": valores.values}),
-            hide_index=True, width="stretch")
+        f'<div class="veredicto {"mal" if pred_caida else "ok"}" style="display:inline-block">'
+        f'Ahora el sistema dice: {"🚨 caída" if pred_caida else "🙂 normal"} · '
+        f'{prob:.0%} de probabilidad</div>', unsafe_allow_html=True)
+    e1, e2, e3 = st.tabs(["⏱️ ¿Y si miro otro momento?", "📡 ¿Cuándo sonaría la alarma?",
+                          "👤 ¿Importa quién es la persona?"])
+    with e1:
+        if max_inicio > 0:
+            clave_v = f"ventana_{idx}"
+            ss.setdefault(clave_v, inicio_default)
+            st.slider("Mueve la zona amarilla por la grabación", 0, max_inicio,
+                      key=clave_v,
+                      help="El modelo se entrenó con la ventana centrada en el "
+                           "movimiento más fuerte.")
+            st.button("↺ Volver al movimiento más fuerte",
+                      on_click=lambda k=clave_v, v=inicio_default: ss.__setitem__(k, v))
+            if inicio != inicio_default:
+                if pred_caida:
+                    tip(f"El modelo mira otro momento y todavía dice <b>{prob:.0%}</b>: "
+                        "la zona amarilla aún incluye parte del movimiento fuerte. "
+                        "Aléjala más del golpe si la grabación lo permite.")
+                else:
+                    tip(f"El modelo mira otro momento y ahora dice <b>{prob:.0%}</b>. "
+                        "Lejos del golpe, una caída se parece a estar quieto, así que "
+                        "el modelo dice «normal». Por eso se analiza el momento más "
+                        "fuerte.")
+            else:
+                tip("Mueve la zona amarilla lejos del golpe y mira cómo cambia la "
+                    "probabilidad arriba.")
+        else:
+            st.info("Esta grabación dura justo 1,5 segundos: no hay otro momento que "
+                    "mirar. Prueba con otra grabación.")
+    with e2:
+        st.markdown("Un reloj real no sabe cuándo ocurre el golpe: revisa la señal "
+                    "**todo el tiempo**. Aquí simulamos eso.")
+        if max_inicio > 0:
+            curva = curva_alarma(reg.ruta, edad, altura, peso)
+            st.plotly_chart(grafica_senal(senal, inicio, alto=470, curva=curva,
+                                          umbral=umbral), width="stretch")
+            frac = float((curva[1] >= umbral).mean())
+            if frac:
+                tip(f"🔔 La alarma sonaría durante el <b>{frac:.0%}</b> de la grabación "
+                    "(zona roja abajo): justo cuando la ventana pasa por el golpe.")
+            else:
+                tip("🟢 La alarma no sonaría en ningún momento de esta grabación.")
+        else:
+            st.info("Esta grabación es demasiado corta para simular el reloj.")
+    with e3:
+        st.markdown("El modelo también recibe **edad, altura y peso**. Cámbialos con la "
+                    "misma señal y mira si cambia la decisión.")
+        for clave, val in [(f"edad_{idx}", int(reg.Age)),
+                           (f"altura_{idx}", int(reg.Height)),
+                           (f"peso_{idx}", float(reg.Weight))]:
+            ss.setdefault(clave, val)
+        q1, q2, q3 = st.columns(3)
+        q1.slider("Edad (años)", 18, 95, key=f"edad_{idx}")
+        q2.slider("Altura (cm)", 140, 200, key=f"altura_{idx}")
+        q3.slider("Peso (kg)", 40.0, 130.0, step=0.5, key=f"peso_{idx}")
+        if (edad, altura, peso) != (int(reg.Age), int(reg.Height), float(reg.Weight)):
+            prob_real, _ = predecir(senal, inicio, reg)
+            tip(f"Con los datos reales: <b>{prob_real:.0%}</b>. Con los tuyos: "
+                f"<b>{prob:.0%}</b>.")
 
-# ---------------------------------------------------------------- Reto
+# ======================================================================== CÓMO DECIDE
+with tab_como:
+    reg_c = catalogo.loc[ss.get("reg_idx", 0)]
+    senal_c = cargar_senal(reg_c.ruta)
+    persona_c = {"Age": int(ss.get(f"edad_{reg_c.name}", int(reg_c.Age))),
+                 "Height": int(ss.get(f"altura_{reg_c.name}", int(reg_c.Height))),
+                 "Weight": float(ss.get(f"peso_{reg_c.name}", float(reg_c.Weight)))}
+    ini_c = int(ss.get(f"ventana_{reg_c.name}",
+                       min(ventana_entrenamiento(senal_c["N_XYZ"]),
+                           max(0, len(senal_c) - WS))))
+    prob_c, valores_c = predecir(senal_c, ini_c, persona_c)
+
+    st.markdown("### Así decide el modelo, paso a paso")
+    st.markdown(f"Usamos la grabación que elegiste en «🔬 Pruébalo tú»: "
+                f"**{reg_c.emoji} {reg_c.actividad}**. Avanza por los pasos.")
+    etapa = st.segmented_control(
+        "Paso", ["1 · La señal", "2 · El recorte", "3 · Los números",
+                 "4 · La votación"], default="1 · La señal",
+        key="etapa") or "1 · La señal"
+
+    if etapa.startswith("1"):
+        izq_c, der_c = st.columns([2, 1], gap="large")
+        with izq_c:
+            st.plotly_chart(grafica_senal(senal_c, None, ejes=True), width="stretch")
+        with der_c:
+            tarjeta("📡", "Lo que mide el reloj",
+                    "El acelerómetro da tres valores en cada instante: aceleración "
+                    "hacia los lados (X), hacia adelante y atrás (Y) y hacia arriba y "
+                    "abajo (Z).<br><br>Con ellos se calcula la <b>intensidad total</b> "
+                    "(línea morada): √(X² + Y² + Z²). Quieto vale unos 9,8 m/s², que es "
+                    "la gravedad.")
+    elif etapa.startswith("2"):
+        izq_c, der_c = st.columns([2, 1], gap="large")
+        with izq_c:
+            st.plotly_chart(grafica_senal(senal_c, ini_c, ejes=True), width="stretch")
+            w = senal_c.iloc[ini_c:ini_c + WS].reset_index(drop=True)
+            fig_zoom = go.Figure([
+                go.Scatter(y=w[c], name=n, line=dict(
+                    color=COLORES[c], width=2.6 if c == "N_XYZ" else 1.4))
+                for c, n in [("X", "Eje X"), ("Y", "Eje Y"), ("Z", "Eje Z"),
+                             ("N_XYZ", "Intensidad total")]])
+            st.plotly_chart(layout_base(fig_zoom, 260, title=dict(
+                text="Zoom: los 75 datos que se analizan", font=dict(size=14))),
+                width="stretch")
+        with der_c:
+            tarjeta("✂️", "Recortar 1,5 segundos",
+                    "No hace falta analizar toda la grabación. Se busca el instante "
+                    "con el movimiento más fuerte y se toman <b>75 datos</b> a su "
+                    "alrededor (1,5 s).<br><br>Es como fijarse solo en el momento "
+                    "importante de un video.")
+    elif etapa.startswith("3"):
+        st.markdown("De esos 75 datos se calculan **42 números** que resumen el "
+                    "movimiento. Estos son 5 de los más útiles, comparados con una "
+                    "caída típica y una actividad típica:")
+        fig_f = make_subplots(rows=len(FEATURES_SENCILLAS), cols=1,
+                              vertical_spacing=0.11,
+                              subplot_titles=[t for _, t, _ in FEATURES_SENCILLAS])
+        for i, (f, _, _) in enumerate(FEATURES_SENCILLAS, start=1):
+            puntos = [(medias_clase.loc[0, f], "Actividad típica", VERDE, "circle"),
+                      (medias_clase.loc[1, f], "Caída típica", ROJO, "circle"),
+                      (valores_c[f], "Esta grabación", AZUL_OSCURO, "diamond")]
+            xs = [pt[0] for pt in puntos]
+            fig_f.add_scatter(x=[min(xs), max(xs)], y=[0, 0], mode="lines",
+                              line=dict(color="#D5DDE8", width=6), showlegend=False,
+                              hoverinfo="skip", row=i, col=1)
+            for x, n, col, sym in puntos:
+                fig_f.add_scatter(x=[x], y=[0], mode="markers", name=n,
+                                  marker=dict(size=18 if sym == "diamond" else 14,
+                                              color=col, symbol=sym,
+                                              line=dict(color="white", width=2)),
+                                  showlegend=i == 1, legendgroup=n,
+                                  hovertemplate=f"{n}: %{{x:.2f}}<extra></extra>",
+                                  row=i, col=1)
+        layout_base(fig_f, 105 * len(FEATURES_SENCILLAS) + 60)
+        fig_f.update_yaxes(visible=False)
+        c_f1, c_f2 = st.columns([2, 1], gap="large")
+        with c_f1:
+            st.plotly_chart(fig_f, width="stretch")
+        with c_f2:
+            for _, t, d in FEATURES_SENCILLAS:
+                st.markdown(f"**{t}**: {d}")
+            tip("Si el rombo azul oscuro está cerca del punto rojo, ese número «se "
+                "parece» a una caída.")
+        with st.expander("Ver los 45 números que recibe el modelo"):
+            st.dataframe(pd.DataFrame({
+                "Qué mide": [nombre_legible(f) for f in feature_cols],
+                "Nombre técnico": feature_cols, "Valor": valores_c.values}),
+                hide_index=True, width="stretch")
+    else:
+        votos = votos_arboles(senal_c, ini_c, persona_c)
+        n_caida = int((votos >= 0.5).sum())
+        v1, v2 = st.columns([2, 1], gap="large")
+        with v1:
+            st.markdown(f"**{N_ARBOLES} árboles de decisión** miran los números y "
+                        "cada uno da su opinión. Pasa el ratón por un árbol para ver "
+                        "su voto.")
+            st.plotly_chart(grafica_votos(votos), width="stretch",
+                            config={"displayModeBar": False})
+            st.markdown(f"<span style='color:{ROJO};font-weight:700'>■ {n_caida} "
+                        f"dicen caída</span> &nbsp;&nbsp; "
+                        f"<span style='color:{VERDE};font-weight:700'>■ "
+                        f"{N_ARBOLES - n_caida} dicen normal</span>",
+                        unsafe_allow_html=True)
+        with v2:
+            tarjeta("🌳", "Un bosque que vota",
+                    "Un <b>árbol de decisión</b> es una serie de preguntas tipo «¿el "
+                    "golpe fue mayor que X?». Un <b>Random Forest</b> junta muchos "
+                    "árboles distintos y combina sus opiniones: así se equivoca menos "
+                    "que un solo árbol.<br><br>Promediando las opiniones, la "
+                    f"probabilidad de caída es <b>{prob_c:.0%}</b>. "
+                    + ("Supera el umbral: 🚨 <b>caída</b>." if prob_c >= umbral
+                       else "No supera el umbral: 🙂 <b>normal</b>."))
+
+    st.divider()
+    st.markdown("#### ¿Qué números mira más el modelo en general?")
+    imp = importancias.head(10)[::-1]
+    fig_imp = go.Figure(go.Bar(x=imp.values, y=[nombre_legible(f) for f in imp.index],
+                               orientation="h", marker_color=AZUL,
+                               hovertemplate="%{y}: %{x:.3f}<extra></extra>"))
+    st.plotly_chart(layout_base(fig_imp, 380, xaxis_title="Importancia"),
+                    width="stretch")
+    tip("Lo que más pesa es cómo se mueve el <b>eje Z</b>: al caer, la muñeca cambia "
+        "de golpe en esa dirección.")
+
+    with st.expander("🔍 Compara dos movimientos"):
+        acts_all = sorted(catalogo["actividad"].unique())
+        ca, cb = st.columns(2)
+        act_a = ca.selectbox("Movimiento A", acts_all,
+                             index=acts_all.index("Caída hacia adelante"))
+        act_b = cb.selectbox("Movimiento B", acts_all, index=acts_all.index("Caminar"))
+        comp_fig = go.Figure()
+        for act, color in [(act_a, ROJO), (act_b, AZUL)]:
+            for j, (_, rr) in enumerate(catalogo[catalogo["actividad"] == act]
+                                        .head(12).iterrows()):
+                s = cargar_senal(rr.ruta)
+                i0 = ventana_entrenamiento(s["N_XYZ"])
+                comp_fig.add_scatter(y=s["N_XYZ"].iloc[i0:i0 + WS].to_numpy(),
+                                     mode="lines", line=dict(color=color, width=1.3),
+                                     opacity=0.5, name=act, legendgroup=act,
+                                     showlegend=j == 0)
+        st.plotly_chart(layout_base(comp_fig, 320,
+                                    xaxis_title="Dentro de la ventana (muestras)",
+                                    yaxis_title="Intensidad total (m/s²)"),
+                        width="stretch")
+        st.caption("Cada línea es una persona distinta. Fíjate en la altura de los "
+                   "picos y en cuánto se agitan las líneas.")
+
+# ======================================================================== RETO
 with tab_reto:
-    st.subheader("🎮 ¿Puedes reconocer una caída mejor que el modelo?")
-    st.markdown(
-        "Te mostramos la señal de una grabación que el modelo **nunca vio**, sin "
-        "decirte qué actividad es. Decide si fue una caída y compara tu respuesta "
-        "con la del modelo.")
+    st.markdown("### 🎮 ¿Reconoces una caída mejor que la IA?")
+    st.markdown("Te mostramos el movimiento de una grabación que el modelo **nunca "
+                "vio**, sin decirte qué es. Decide tú y luego compara con el modelo.")
 
     prueba_df = probabilidades_prueba()
-    ss = st.session_state
     ss.setdefault("reto_puntos", {"tu": 0, "modelo": 0, "rondas": 0})
     if "reto_idx" not in ss:
         ss["reto_idx"] = int(np.random.choice(prueba_df.index))
@@ -487,7 +844,7 @@ with tab_reto:
         ss["reto_respuesta"] = es_caida
         ss["reto_puntos"]["rondas"] += 1
         ss["reto_puntos"]["tu"] += int(es_caida == bool(r.es_caida))
-        ss["reto_puntos"]["modelo"] += int((r.prob >= umbral) == bool(r.es_caida))
+        ss["reto_puntos"]["modelo"] += int((r.prob >= ss["umbral"]) == bool(r.es_caida))
 
     def reiniciar():
         ss["reto_puntos"] = {"tu": 0, "modelo": 0, "rondas": 0}
@@ -495,50 +852,70 @@ with tab_reto:
 
     pts = ss["reto_puntos"]
     m1, m2, m3 = st.columns(3)
-    m1.metric("🧑 Tus aciertos", f"{pts['tu']} / {pts['rondas']}")
-    m2.metric("🤖 Aciertos del modelo", f"{pts['modelo']} / {pts['rondas']}")
-    m3.metric("Rondas", pts["rondas"])
+    m1.metric("🧑 Tú", f"{pts['tu']} de {pts['rondas']}")
+    m2.metric("🤖 La IA", f"{pts['modelo']} de {pts['rondas']}")
+    m3.metric("Rondas jugadas", pts["rondas"])
 
     r = prueba_df.loc[ss["reto_idx"]]
     senal_reto = cargar_senal(r.ruta)
-    respondido = ss["reto_respuesta"] is not None
-    st.plotly_chart(grafica_senal(senal_reto, None, mostrar_pico=False, alto=320),
+    st.plotly_chart(grafica_senal(senal_reto, None, marcar_golpe=False, alto=300),
                     width="stretch", key="grafica_reto")
-    st.caption("Pista: en una caída suele haber un pico fuerte de intensidad "
-               "(línea morada) seguido de poco movimiento.")
 
-    if not respondido:
+    if ss["reto_respuesta"] is None:
+        tip("Pista: en una caída suele haber un pico muy alto (el golpe) y después poca "
+            "agitación. Caminar o trotar se ven como ondas que se repiten.")
         b1, b2 = st.columns(2)
         b1.button("🚨 Fue una caída", on_click=responder, args=(True,),
                   width="stretch", type="primary")
-        b2.button("🙂 Fue una actividad normal", on_click=responder, args=(False,),
+        b2.button("🚶 Fue una actividad cotidiana", on_click=responder, args=(False,),
                   width="stretch")
     else:
         tu_ok = ss["reto_respuesta"] == bool(r.es_caida)
         mod_caida = r.prob >= umbral
         mod_ok = mod_caida == bool(r.es_caida)
-        a, b, c = st.columns(3)
-        a.metric("Era", f"{'🚨 Caída' if r.es_caida else '🙂 Normal'}", r.actividad,
-                 delta_color="off")
-        b.metric("Tú dijiste", "Caída" if ss["reto_respuesta"] else "Normal",
-                 "✔ acierto" if tu_ok else "✘ fallo",
-                 delta_color="normal" if tu_ok else "inverse")
-        c.metric("El modelo dijo", f"{'Caída' if mod_caida else 'Normal'} ({r.prob:.0%})",
-                 "✔ acierto" if mod_ok else "✘ fallo",
-                 delta_color="normal" if mod_ok else "inverse")
-        st.button("➡️ Siguiente grabación", on_click=nueva_ronda, type="primary")
+        a, b, c = st.columns(3, gap="medium")
+        with a:
+            tarjeta(r.emoji, "En realidad era", f"<b>{r.actividad}</b>")
+        with b:
+            tarjeta("✅" if tu_ok else "❌", "Tú dijiste",
+                    ("Caída" if ss["reto_respuesta"] else "Actividad cotidiana")
+                    + (": ¡bien!" if tu_ok else ": fallaste"))
+        with c:
+            tarjeta("✅" if mod_ok else "❌", "La IA dijo",
+                    f"{'Caída' if mod_caida else 'Actividad cotidiana'} "
+                    f"({r.prob:.0%} de probabilidad)"
+                    + (": acertó" if mod_ok else ": falló"))
+        st.write("")
+        st.button("➡️ Siguiente movimiento", on_click=nueva_ronda, type="primary")
     st.button("↺ Reiniciar marcador", on_click=reiniciar)
 
-# ---------------------------------------------------------------- Umbral
-with tab_umbral:
-    st.subheader("⚖️ Falsas alarmas vs. caídas no detectadas")
-    st.markdown(
-        "Un detector de caídas puede equivocarse de dos formas: **avisar sin que "
-        "haya caída** (falsa alarma) o **no avisar cuando sí la hubo** (caída "
-        "perdida). Mueve el **umbral** en la barra lateral y mira cómo cambian los "
-        f"errores sobre las **{len(probabilidades_prueba())} grabaciones de "
-        "WEDA-Fall** que el modelo nunca vio.")
+# ======================================================================== CALIDAD
+with tab_calidad:
+    st.markdown("### 📈 ¿Qué tan bueno es el sistema?")
+    q1, q2, q3 = st.columns(3, gap="medium")
+    with q1:
+        tarjeta("🎯", "92,55 % de exactitud",
+                "De cada 100 grabaciones, clasifica bien unas 93 (validación cruzada "
+                "con todos los datos del proyecto).")
+    with q2:
+        tarjeta("📊", "97,41 % de ROC-AUC",
+                "Mide qué tan bien separa caídas de actividades. 50 % sería adivinar "
+                "al azar; 100 % sería perfecto.")
+    with q3:
+        tarjeta("🏆", "El mejor de 5 algoritmos",
+                "Se compararon cinco técnicas distintas y Random Forest fue la que "
+                "mejor equilibró aciertos y errores.")
+
+    st.markdown("#### ⚖️ El dilema del umbral: ¿falsas alarmas o caídas perdidas?")
     pdf = probabilidades_prueba()
+    st.markdown(
+        "El sistema puede equivocarse de dos formas: **avisar sin que haya caída** "
+        "(falsa alarma) o **no avisar cuando sí la hubo** (caída perdida). El "
+        "**umbral** decide desde qué probabilidad suena la alarma. Muévelo y mira qué "
+        f"pasa con las **{len(pdf)} grabaciones de prueba**.")
+    st.slider("Umbral de alarma: suena si la probabilidad de caída supera…",
+              0.05, 0.95, step=0.05, key="umbral", format="%.2f")
+    umbral = ss["umbral"]
     y = pdf["es_caida"].to_numpy()
     p = pdf["prob"].to_numpy()
     pred = p >= umbral
@@ -546,153 +923,147 @@ with tab_umbral:
     fp, vn = int((pred & ~y).sum()), int((~pred & ~y).sum())
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Exactitud", f"{(vp + vn) / len(y):.0%}")
-    k2.metric("Caídas detectadas", f"{vp / max(1, vp + fn):.0%}",
-              help="Sensibilidad: de todas las caídas reales, cuántas detectó.")
-    k3.metric("Caídas perdidas", fn, help="Caídas reales que el modelo no detectó.")
-    k4.metric("Falsas alarmas", fp, help="Actividades normales que marcó como caída.")
+    k1.metric("✔ Aciertos", f"{(vp + vn) / len(y):.0%}")
+    k2.metric("🚨 Caídas detectadas", f"{vp} de {vp + fn}")
+    k3.metric("😟 Caídas perdidas", fn)
+    k4.metric("🔔 Falsas alarmas", fp)
 
     izq_u, der_u = st.columns(2, gap="large")
     with izq_u:
-        st.markdown(f"**Matriz de confusión con umbral {umbral:.0%}**")
         cm = go.Figure(go.Heatmap(
             z=[[vn, fp], [fn, vp]],
-            x=["Dijo: normal", "Dijo: caída"], y=["Era: normal", "Era: caída"],
-            text=[[f"{vn}<br>bien", f"{fp}<br>falsas alarmas"],
-                  [f"{fn}<br>caídas perdidas", f"{vp}<br>bien"]],
-            texttemplate="%{text}", textfont=dict(size=16),
-            colorscale=[[0, "#F2F2F2"], [1, "#4C78A8"]], showscale=False))
-        cm.update_layout(height=340, margin=dict(l=10, r=10, t=10, b=10),
-                         yaxis_autorange="reversed")
-        st.plotly_chart(cm, width="stretch")
+            x=["El sistema dijo: normal", "El sistema dijo: caída"],
+            y=["Era: actividad", "Era: caída"],
+            text=[[f"✔ {vn}<br>bien", f"🔔 {fp}<br>falsas alarmas"],
+                  [f"😟 {fn}<br>caídas perdidas", f"✔ {vp}<br>bien"]],
+            texttemplate="%{text}", textfont=dict(size=17),
+            colorscale=[[0, "#F4F7FB"], [1, "#9CC3E8"]], showscale=False,
+            hoverinfo="skip"))
+        cm.update_layout(height=330, margin=dict(l=10, r=10, t=40, b=10),
+                         yaxis_autorange="reversed",
+                         title=dict(text="¿En qué acierta y en qué falla?",
+                                    font=dict(size=14)))
+        st.plotly_chart(cm, width="stretch", config={"displayModeBar": False})
     with der_u:
-        st.markdown("**Cómo cambia todo con el umbral**")
         umbrales = np.linspace(0.05, 0.95, 19)
-        sens = [((p >= t) & y).sum() / max(1, y.sum()) for t in umbrales]
-        fa = [((p >= t) & ~y).sum() for t in umbrales]
         cu = make_subplots(specs=[[{"secondary_y": True}]])
-        cu.add_scatter(x=umbrales, y=sens, name="Caídas detectadas (%)",
-                       line=dict(color="#54A24B", width=3))
-        cu.add_scatter(x=umbrales, y=fa, name="Falsas alarmas (n.º)",
-                       line=dict(color="#E45756", width=3), secondary_y=True)
-        cu.add_vline(x=umbral, line_dash="dash", line_color="#333")
+        cu.add_scatter(x=umbrales, y=[((p >= t) & y).sum() / max(1, y.sum())
+                                      for t in umbrales],
+                       name="Caídas detectadas", line=dict(color=VERDE, width=3))
+        cu.add_scatter(x=umbrales, y=[((p >= t) & ~y).sum() for t in umbrales],
+                       name="Falsas alarmas", line=dict(color=ROJO, width=3),
+                       secondary_y=True)
+        cu.add_vline(x=umbral, line_dash="dash", line_color="#333",
+                     annotation_text="tu umbral")
+        layout_base(cu, 330, title=dict(text="Subir el umbral: menos alarmas, pero "
+                                             "más caídas perdidas", font=dict(size=14)))
         cu.update_xaxes(title_text="Umbral", tickformat=".0%")
         cu.update_yaxes(title_text="Caídas detectadas", tickformat=".0%",
                         range=[0, 1.05], secondary_y=False)
-        cu.update_yaxes(title_text="Falsas alarmas", secondary_y=True)
-        cu.update_layout(height=340, margin=dict(l=10, r=10, t=10, b=10),
-                         legend=dict(orientation="h", y=1.15))
+        cu.update_yaxes(title_text="Falsas alarmas", secondary_y=True, showgrid=False,
+                        rangemode="tozero")
+        cu.update_layout(legend=dict(orientation="h", y=-0.3, x=0),
+                         margin=dict(l=10, r=10, t=36, b=80), height=360)
         st.plotly_chart(cu, width="stretch")
+    tip("Para una persona mayor que vive sola suele preferirse un umbral bajo: es mejor "
+        "una falsa alarma que una caída sin atender. Este umbral también se usa en "
+        "«Pruébalo tú» y en el «Reto».")
 
-    st.info("Para personas mayores que viven solas suele preferirse un umbral bajo: "
-            "es mejor una falsa alarma que una caída sin atender.")
-    st.caption("Esta pestaña usa solo las grabaciones de prueba de WEDA-Fall, por eso "
-               "la exactitud puede diferir un poco del 92,55 % del proyecto completo.")
-    with st.expander("Ver las grabaciones en las que se equivoca"):
-        err = pdf[pred != y][["actividad", "sujeto", "repeticion", "prob", "es_caida"]]
-        err = err.rename(columns={"actividad": "Actividad", "sujeto": "Persona",
-                                  "repeticion": "Intento", "prob": "P(caída)",
-                                  "es_caida": "Era caída"})
-        st.dataframe(err.sort_values("P(caída)"), hide_index=True, width="stretch",
-                     column_config={"P(caída)": st.column_config.ProgressColumn(
-                         format="%.2f", min_value=0, max_value=1)})
+    with st.expander("😕 ¿En qué grabaciones se equivoca?"):
+        err = pdf[pred != y]
+        if err.empty:
+            st.success("Con este umbral no se equivoca en ninguna grabación de prueba.")
+        else:
+            st.dataframe(pd.DataFrame({
+                "Movimiento": err["emoji"] + " " + err["actividad"],
+                "Persona": err["sujeto"].str[1:], "Intento": err["repeticion"].str[1:],
+                "Probabilidad de caída": err["prob"]}).sort_values(
+                    "Probabilidad de caída"),
+                hide_index=True, width="stretch",
+                column_config={"Probabilidad de caída": st.column_config.ProgressColumn(
+                    format="%.2f", min_value=0, max_value=1)})
+            st.caption("Puedes buscar estas grabaciones en «🔬 Pruébalo tú» para ver "
+                       "por qué confunden al modelo.")
 
-# ---------------------------------------------------------------- Cómo funciona
-with tab_como:
-    st.subheader("Del movimiento a la decisión")
-    pasos = st.columns(5)
-    pasos[0].markdown("**1. Sensor**\n\nAcelerómetro de muñeca: aceleración en "
-                      "los ejes X, Y y Z.")
-    pasos[1].markdown("**2. Ventana**\n\nSe toman 1,5 s (75 muestras) centrados en "
-                      "el pico de aceleración.")
-    pasos[2].markdown("**3. Características**\n\n42 estadísticas: varianza, media, "
-                      "máximo, mínimo, rango y correlaciones.")
-    pasos[3].markdown("**4. Normalización**\n\nSe escalan junto con edad, altura y "
-                      "peso (StandardScaler).")
-    pasos[4].markdown("**5. Random Forest**\n\nUn conjunto de árboles de decisión "
-                      "vota: caída o actividad normal.")
-
-    st.subheader("Las señales que se calculan")
-    st.markdown(
-        "- **X, Y, Z**: aceleración en cada eje.\n"
-        "- **Norma euclidiana** √(X²+Y²+Z²): intensidad total del movimiento. "
-        "Una caída produce un pico fuerte al impactar.\n"
-        "- **Norma horizontal** √(Y²+Z²) y **norma vertical** √(X²+Z²).\n\n"
-        "Para cada una se calculan varianza, media, desviación estándar, máximo, "
-        "mínimo y rango (6 × 6 = 36), más 6 correlaciones entre ellas: "
-        "**42 características**.")
-
-    st.subheader("Compara dos actividades")
-    st.caption("Elige dos actividades y mira cómo se diferencia su señal en la "
-               "ventana que analiza el modelo.")
-    acts = sorted(catalogo["actividad"].unique())
-    ca, cb = st.columns(2)
-    act_a = ca.selectbox("Actividad A", acts, index=acts.index("Caída hacia adelante"))
-    act_b = cb.selectbox("Actividad B", acts, index=acts.index("Caminar"))
-    comp_fig = go.Figure()
-    for act, color in [(act_a, "#E45756"), (act_b, "#4C78A8")]:
-        muestras = catalogo[catalogo["actividad"] == act].head(12)
-        for j, (_, rr) in enumerate(muestras.iterrows()):
-            s = cargar_senal(rr.ruta)
-            i0 = ventana_entrenamiento(s["N_XYZ"])
-            comp_fig.add_scatter(
-                y=s["N_XYZ"].iloc[i0:i0 + WS].to_numpy(), mode="lines",
-                line=dict(color=color, width=1.2), opacity=0.55,
-                name=act, legendgroup=act, showlegend=j == 0)
-    comp_fig.update_layout(height=340, margin=dict(l=10, r=10, t=10, b=10),
-                           xaxis_title="Muestra dentro de la ventana",
-                           yaxis_title="Intensidad total (m/s²)",
-                           legend=dict(orientation="h", y=1.1))
-    st.plotly_chart(comp_fig, width="stretch")
-
-    st.subheader("Importancia de las características")
-    imp = importancias.head(15)[::-1]
-    fig_imp = go.Figure(go.Bar(x=imp.values, y=[nombre_legible(f) for f in imp.index],
-                               orientation="h", marker_color="#4C78A8"))
-    fig_imp.update_layout(height=480, margin=dict(l=10, r=10, t=10, b=10),
-                          xaxis_title="Importancia")
-    st.plotly_chart(fig_imp, width="stretch")
-
-    st.subheader("Entrenamiento")
-    st.markdown(
-        "- Datos de **UMAFall** y **WEDA-Fall** combinados.\n"
-        "- **SMOTE** para equilibrar caídas y actividades normales.\n"
-        "- 5 algoritmos comparados con validación cruzada estratificada.\n"
-        "- Random Forest optimizado con **GridSearchCV** "
-        "(108 combinaciones de hiperparámetros × 5 particiones).")
-
-# ---------------------------------------------------------------- Resultados
-with tab_resultados:
-    st.subheader("Comparación de algoritmos (F1-score)")
+    st.markdown("#### 🏆 Comparación de los 5 algoritmos")
     comp = pd.DataFrame({
-        "Algoritmo": ["Random Forest", "Decision Tree", "KNN", "Neural Network", "SVM"],
-        "F1-score": [0.8909, 0.8307, 0.7739, 0.7226, 0.6793],
+        "Algoritmo": ["Random Forest", "Árbol de decisión", "KNN (vecinos cercanos)",
+                      "Red neuronal", "SVM"],
+        "F1": [0.8909, 0.8307, 0.7739, 0.7226, 0.6793],
     })
     fig_comp = go.Figure(go.Bar(
-        x=comp["F1-score"], y=comp["Algoritmo"], orientation="h",
-        marker_color=["#54A24B"] + ["#BAB0AC"] * 4,
-        text=comp["F1-score"].map("{:.3f}".format), textposition="outside"))
-    fig_comp.update_layout(height=300, margin=dict(l=10, r=10, t=10, b=10),
-                           xaxis_range=[0, 1], yaxis_autorange="reversed")
-    st.plotly_chart(fig_comp, width="stretch")
+        x=comp["F1"], y=comp["Algoritmo"], orientation="h",
+        marker_color=[VERDE] + ["#C5CFDB"] * 4,
+        text=comp["F1"].map("{:.3f}".format), textposition="outside"))
+    st.plotly_chart(layout_base(fig_comp, 290, xaxis_range=[0, 1],
+                                yaxis_autorange="reversed",
+                                xaxis_title="F1-score (más alto es mejor)"),
+                    width="stretch")
+    st.caption("El F1-score combina en un solo número cuántas caídas detecta y cuántas "
+               "falsas alarmas da.")
 
-    imagenes = [
-        ("confusion_matrix_final.png", "Matriz de confusión (validación cruzada)"),
-        ("roc_curve.png", "Curva ROC"),
-        ("precision_recall_curve.png", "Curva precisión-recall"),
-        ("model_comparison.png", "Distribución del F1 por algoritmo"),
-        ("confusion_matrix_optimized.png", "Matriz de confusión (conjunto de prueba)"),
-        ("fall_types_distribution.png", "Tipos de caída en los datos"),
+    with st.expander("🖼️ Gráficas originales del proyecto"):
+        imagenes = [
+            ("confusion_matrix_final.png", "Matriz de confusión (validación cruzada)"),
+            ("roc_curve.png", "Curva ROC"),
+            ("precision_recall_curve.png", "Curva precisión-recall"),
+            ("model_comparison.png", "Distribución del F1 por algoritmo"),
+            ("confusion_matrix_optimized.png", "Matriz de confusión (conjunto de prueba)"),
+            ("feature_importance.png", "Características más importantes"),
+        ]
+        for i in range(0, len(imagenes), 2):
+            cols = st.columns(2)
+            for col, (archivo, titulo) in zip(cols, imagenes[i:i + 2]):
+                ruta = RESULTS / archivo
+                if ruta.exists():
+                    col.markdown(f"**{titulo}**")
+                    col.image(str(ruta), width="stretch")
+
+# ======================================================================== GLOSARIO
+with tab_glosario:
+    st.markdown("### 📖 Glosario: las palabras clave, sin tecnicismos")
+    terminos = [
+        ("Acelerómetro", "Sensor que mide cómo cambia la velocidad de un objeto. Está en "
+         "los celulares y relojes inteligentes."),
+        ("Ejes X, Y, Z", "Las tres direcciones en las que se mide el movimiento: a los "
+         "lados, adelante-atrás y arriba-abajo."),
+        ("Intensidad total (norma)", "Un solo número que junta los tres ejes: "
+         "√(X² + Y² + Z²). Indica qué tan fuerte es el movimiento."),
+        ("Ventana", "El trozo de señal que se analiza: 1,5 segundos (75 datos)."),
+        ("Característica", "Un número que resume la ventana, como el valor máximo o "
+         "cuánto varía. El modelo usa 42, más edad, altura y peso."),
+        ("Machine Learning", "Técnica en la que el computador aprende patrones a partir "
+         "de ejemplos, en lugar de seguir reglas escritas a mano."),
+        ("Árbol de decisión", "Un modelo que decide haciendo preguntas encadenadas, "
+         "como «¿el golpe fue mayor que 30?»."),
+        ("Random Forest", "Un «bosque» de muchos árboles de decisión que votan. La "
+         "decisión final combina todas sus opiniones."),
+        ("Entrenamiento", "La etapa en la que el modelo aprende con ejemplos de los que "
+         "ya se sabe la respuesta."),
+        ("Conjunto de prueba", "Ejemplos que se guardan aparte y el modelo nunca ve al "
+         "aprender. Sirven para evaluarlo de forma justa."),
+        ("Umbral", "La probabilidad a partir de la cual el sistema decide «caída»."),
+        ("Falsa alarma", "El sistema avisa de una caída que no ocurrió."),
+        ("Caída perdida", "Ocurrió una caída y el sistema no avisó."),
+        ("Exactitud", "Porcentaje de casos que el sistema clasifica bien."),
+        ("ROC-AUC", "Mide qué tan bien separa el modelo las dos clases: 50 % es azar, "
+         "100 % es perfecto."),
+        ("F1-score", "Combina en un número la capacidad de detectar caídas y de evitar "
+         "falsas alarmas."),
+        ("SMOTE", "Técnica que crea ejemplos sintéticos de la clase con menos datos para "
+         "que el modelo aprenda de forma equilibrada."),
+        ("Normalización", "Poner todos los números en una escala comparable antes de "
+         "dárselos al modelo."),
     ]
-    for i in range(0, len(imagenes), 2):
-        cols = st.columns(2)
-        for col, (archivo, titulo) in zip(cols, imagenes[i:i + 2]):
-            ruta = RESULTS / archivo
-            if ruta.exists():
-                col.markdown(f"**{titulo}**")
-                col.image(str(ruta), width="stretch")
+    g1, g2 = st.columns(2, gap="large")
+    mitad = (len(terminos) + 1) // 2
+    for col, parte in [(g1, terminos[:mitad]), (g2, terminos[mitad:])]:
+        col.markdown('<dl class="glosario">' + "".join(
+            f"<dt>{t}</dt><dd>{d}</dd>" for t, d in parte) + "</dl>",
+            unsafe_allow_html=True)
 
-st.divider()
-st.caption("Proyecto de Melissa García · Facultad de Ingeniería, Universidad EAN · "
-           "Datos: UMAFall y WEDA-Fall · "
-           "[Código en GitHub](https://github.com/DevMGcode/FallDetection-ML-System__WristFall__)")
+st.markdown(
+    '<div class="pie">Proyecto de <b>Melissa García</b> · Facultad de Ingeniería, '
+    'Universidad EAN · Datos: UMAFall y WEDA-Fall · '
+    '<a href="https://github.com/DevMGcode/FallDetection-ML-System__WristFall__" '
+    'target="_blank">Ver el código en GitHub</a></div>', unsafe_allow_html=True)
